@@ -187,7 +187,7 @@ async fn run_inputs_command(
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
-            let entries: Vec<QueryInputEntry> = line
+            let entries: Vec<QueryInputEntry> = line.trim()
                 .split('\t')
                 .map(|field| QueryInputEntry::UnparsedValue(field.trim().to_string()))
                 .collect();
