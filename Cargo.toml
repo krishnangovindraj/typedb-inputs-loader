@@ -4,7 +4,17 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }
-typedb-driver = "3"
-tokio = { version = "1", features = ["full"] }
-anyhow = "1"
+	anyhow = "1"
+	[dependencies.clap]
+		features = ["color", "default", "derive", "error-context", "help", "std", "suggestions", "usage", "wrap_help"]
+		version = "4.5.45"
+		default-features = false
+
+    [dependencies.tokio]
+		features = ["bytes", "default", "fs", "full", "io-std", "io-util", "libc", "macros", "mio", "net", "parking_lot", "process", "rt", "rt-multi-thread", "signal", "signal-hook-registry", "socket2", "sync", "time", "tokio-macros"]
+		version = "1.47.1"
+		default-features = false
+    [dependencies.typedb-driver]
+        git = "https://github.com/krishnangovindraj/typedb-client-java"
+        rev = "91e3f2ec5e8602dc214762feea68b70cd6f8446a"
+
