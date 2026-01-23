@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use typedb_driver::{Credentials, DriverOptions, TransactionType, TypeDBDriver};
+use typedb_driver::transaction::{QueryInputEntry, QueryInputRow, QueryInputs};
 
 #[derive(Parser)]
 #[command(name = "rowbot")]
@@ -170,10 +171,61 @@ async fn run_data_command(address: &str, database: &str, file_path: &PathBuf) ->
 }
 
 async fn run_inputs_command(
-    _address: &str,
-    _database: &str,
-    _query: &PathBuf,
-    _csv: &PathBuf,
+    address: &str,
+    database: &str,
+    query_path: &PathBuf,
+    csv_path: &PathBuf,
 ) -> Result<()> {
-    todo!("Inputs command not yet implemented")
+    let query = std::fs::read_to_string(query_path)
+        .with_context(|| format!("Failed to read query file: {}", query_path.display()))?;
+
+    let csv_content = std::fs::read_to_string(csv_path)
+        .with_context(|| format!("Failed to read CSV file: {}", csv_path.display()))?;
+
+    // Parse CSV: each line is a row, fields separated by commas
+    let rows: Vec<QueryInputRow> = csv_content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let entries: Vec<QueryInputEntry> = line
+                .split(',')
+                .map(|field| QueryInputEntry::UnparsedValue(field.trim().to_string()))
+                .collect();
+            QueryInputRow(entries)
+        })
+        .collect();
+
+    if rows.is_empty() {
+        println!("No data found in CSV file");
+        return Ok(());
+    }
+
+    let inputs = QueryInputs(rows);
+    println!("Loaded {} rows from CSV", inputs.0.len());
+
+    println!("Connecting to TypeDB at {}...", address);
+    let driver = TypeDBDriver::new(
+        address,
+        Credentials::new("admin", "password"),
+        DriverOptions::new(false, None)?,
+    )
+    .await
+    .with_context(|| format!("Failed to connect to TypeDB at {}", address))?;
+
+    let transaction = driver
+        .transaction(database, TransactionType::Write)
+        .await
+        .with_context(|| format!("Failed to open transaction on database '{}'", database))?;
+
+    println!("Executing query with inputs...");
+    transaction
+        .query_with_inputs(&query, inputs)
+        .await
+        .with_context(|| "Failed to execute query with inputs")?;
+
+    transaction.commit().await?;
+
+    println!("Successfully loaded data into database '{}'", database);
+
+    Ok(())
 }
