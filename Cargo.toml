@@ -16,5 +16,5 @@ edition = "2021"
 		default-features = false
     [dependencies.typedb-driver]
         git = "https://github.com/krishnangovindraj/typedb-client-java"
-        rev = "91e3f2ec5e8602dc214762feea68b70cd6f8446a"
+        rev = "cc233acc6ab47b377077bdabbca46ddb6bd3bff1"
 
