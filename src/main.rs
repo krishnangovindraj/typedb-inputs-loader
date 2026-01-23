@@ -41,7 +41,7 @@ enum Commands {
         file: PathBuf,
     },
 
-    /// Load data using INPUTS stage with a query and CSV file
+    /// Load data using INPUTS stage with a query and TSV file
     Inputs {
         /// Name of the database
         #[arg(short, long)]
@@ -51,9 +51,9 @@ enum Commands {
         #[arg(short, long)]
         query: PathBuf,
 
-        /// Path to the inputs .csv file
+        /// Path to the inputs .TSV file
         #[arg(short, long)]
-        csv: PathBuf,
+        tsv: PathBuf,
     },
 }
 
@@ -71,9 +71,9 @@ async fn main() -> Result<()> {
         Commands::Inputs {
             database,
             query,
-            csv,
+            tsv: TSV,
         } => {
-            run_inputs_command(&cli.address, &database, &query, &csv).await?;
+            run_inputs_command(&cli.address, &database, &query, &TSV).await?;
         }
     }
 
@@ -174,21 +174,21 @@ async fn run_inputs_command(
     address: &str,
     database: &str,
     query_path: &PathBuf,
-    csv_path: &PathBuf,
+    TSV_path: &PathBuf,
 ) -> Result<()> {
     let query = std::fs::read_to_string(query_path)
         .with_context(|| format!("Failed to read query file: {}", query_path.display()))?;
 
-    let csv_content = std::fs::read_to_string(csv_path)
-        .with_context(|| format!("Failed to read CSV file: {}", csv_path.display()))?;
+    let TSV_content = std::fs::read_to_string(TSV_path)
+        .with_context(|| format!("Failed to read TSV file: {}", TSV_path.display()))?;
 
-    // Parse CSV: each line is a row, fields separated by commas
-    let rows: Vec<QueryInputRow> = csv_content
+    // Parse TSV: each line is a row, fields separated by commas
+    let rows: Vec<QueryInputRow> = TSV_content
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
             let entries: Vec<QueryInputEntry> = line
-                .split(',')
+                .split('\t')
                 .map(|field| QueryInputEntry::UnparsedValue(field.trim().to_string()))
                 .collect();
             QueryInputRow(entries)
@@ -196,12 +196,12 @@ async fn run_inputs_command(
         .collect();
 
     if rows.is_empty() {
-        println!("No data found in CSV file");
+        println!("No data found in TSV file");
         return Ok(());
     }
 
     let inputs = QueryInputs(rows);
-    println!("Loaded {} rows from CSV", inputs.0.len());
+    println!("Loaded {} rows from TSV", inputs.0.len());
 
     println!("Connecting to TypeDB at {}...", address);
     let driver = TypeDBDriver::new(
