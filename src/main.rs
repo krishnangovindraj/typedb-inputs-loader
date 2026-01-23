@@ -116,8 +116,57 @@ async fn run_schema_command(address: &str, database: &str, schema_path: &PathBuf
     Ok(())
 }
 
-async fn run_data_command(_address: &str, _database: &str, _file: &PathBuf) -> Result<()> {
-    todo!("Data command not yet implemented")
+async fn run_data_command(address: &str, database: &str, file_path: &PathBuf) -> Result<()> {
+    let file_content = std::fs::read_to_string(file_path)
+        .with_context(|| format!("Failed to read data file: {}", file_path.display()))?;
+
+    // Split queries by 'end;' delimiter and filter empty ones
+    let queries: Vec<&str> = file_content
+        .split("end;")
+        .map(|q| q.trim())
+        .filter(|q| !q.is_empty())
+        .collect();
+
+    if queries.is_empty() {
+        println!("No queries found in file");
+        return Ok(());
+    }
+
+    println!("Found {} queries in file", queries.len());
+
+    println!("Connecting to TypeDB at {}...", address);
+    let driver = TypeDBDriver::new(
+        address,
+        Credentials::new("admin", "password"),
+        DriverOptions::new(false, None)?,
+    )
+    .await
+    .with_context(|| format!("Failed to connect to TypeDB at {}", address))?;
+
+    // Open a write transaction for data operations
+    println!("Loading data into database '{}'...", database);
+    let transaction = driver
+        .transaction(database, TransactionType::Write)
+        .await
+        .with_context(|| format!("Failed to open transaction on database '{}'", database))?;
+
+    for (i, query) in queries.iter().enumerate() {
+        println!("Executing query {}/{}...", i + 1, queries.len());
+        transaction
+            .query(query)
+            .await
+            .with_context(|| format!("Failed to execute query {}: {}", i + 1, query))?;
+    }
+
+    transaction.commit().await?;
+
+    println!(
+        "Successfully loaded {} queries into database '{}'",
+        queries.len(),
+        database
+    );
+
+    Ok(())
 }
 
 async fn run_inputs_command(
