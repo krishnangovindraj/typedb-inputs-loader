@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -105,14 +106,16 @@ async fn run_schema_command(address: &str, database: &str, schema_path: &PathBuf
 
     // Open a schema transaction and define the schema
     println!("Loading schema...");
+    let start = Instant::now();
     let transaction = driver
         .transaction(database, TransactionType::Schema)
         .await?;
 
     transaction.query(&schema_content).await?;
     transaction.commit().await?;
+    let elapsed = start.elapsed();
 
-    println!("Schema loaded successfully into database '{}'", database);
+    println!("Schema loaded successfully into database '{}' in {:.2?}", database, elapsed);
 
     Ok(())
 }
@@ -146,6 +149,7 @@ async fn run_data_command(address: &str, database: &str, file_path: &PathBuf) ->
 
     // Open a write transaction for data operations
     println!("Loading data into database '{}'...", database);
+    let start = Instant::now();
     let transaction = driver
         .transaction(database, TransactionType::Write)
         .await
@@ -160,11 +164,13 @@ async fn run_data_command(address: &str, database: &str, file_path: &PathBuf) ->
     }
 
     transaction.commit().await?;
+    let elapsed = start.elapsed();
 
     println!(
-        "Successfully loaded {} queries into database '{}'",
+        "Successfully loaded {} queries into database '{}' in {:.2?}",
         queries.len(),
-        database
+        database,
+        elapsed
     );
 
     Ok(())
@@ -212,6 +218,7 @@ async fn run_inputs_command(
     .await
     .with_context(|| format!("Failed to connect to TypeDB at {}", address))?;
 
+    let start = Instant::now();
     let transaction = driver
         .transaction(database, TransactionType::Write)
         .await
@@ -224,8 +231,9 @@ async fn run_inputs_command(
         .with_context(|| "Failed to execute query with inputs")?;
 
     transaction.commit().await?;
+    let elapsed = start.elapsed();
 
-    println!("Successfully loaded data into database '{}'", database);
+    println!("Successfully loaded data into database '{}' in {:.2?}", database, elapsed);
 
     Ok(())
 }
