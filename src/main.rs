@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use typedb_driver::{Credentials, DriverOptions, TransactionType, TypeDBDriver};
 use typedb_driver::transaction::{QueryInputEntry, QueryInputRow, QueryInputs};
-
+use futures_util::StreamExt;
 #[derive(Parser)]
 #[command(name = "rowbot")]
 #[command(about = "A CLI tool for loading data into TypeDB", long_about = None)]
@@ -42,19 +42,19 @@ enum Commands {
         file: PathBuf,
     },
 
-    /// Load data using INPUTS stage with a query and TSV file
+    /// Load data using INPUTS stage with query and TSV file pairs
     Inputs {
         /// Name of the database
         #[arg(short, long)]
         database: String,
 
-        /// Path to the query .tql file
-        #[arg(short, long)]
-        query: PathBuf,
+        /// Path to query .tql files (can be specified multiple times)
+        #[arg(short, long, action = clap::ArgAction::Append)]
+        query: Vec<PathBuf>,
 
-        /// Path to the inputs .TSV file
-        #[arg(short, long)]
-        tsv: PathBuf,
+        /// Path to inputs .TSV files (can be specified multiple times, paired with queries)
+        #[arg(short, long, action = clap::ArgAction::Append)]
+        tsv: Vec<PathBuf>,
     },
 }
 
@@ -71,10 +71,10 @@ async fn main() -> Result<()> {
         }
         Commands::Inputs {
             database,
-            query,
-            tsv: TSV,
+            query: queries,
+            tsv: tsvs,
         } => {
-            run_inputs_command(&cli.address, &database, &query, &TSV).await?;
+            run_inputs_command(&cli.address, &database, &queries, &tsvs).await?;
         }
     }
 
@@ -156,11 +156,12 @@ async fn run_data_command(address: &str, database: &str, file_path: &PathBuf) ->
         .with_context(|| format!("Failed to open transaction on database '{}'", database))?;
 
     for (i, query) in queries.iter().enumerate() {
-        println!("Executing query {}/{}...", i + 1, queries.len());
-        transaction
+        // println!("Executing query {}/{}...", i + 1, queries.len());
+        let outputs = transaction
             .query(query)
             .await
             .with_context(|| format!("Failed to execute query {}: {}", i + 1, query))?;
+        // println!("- Returned {} rows", outputs.into_rows().count().await);
     }
 
     transaction.commit().await?;
@@ -179,35 +180,21 @@ async fn run_data_command(address: &str, database: &str, file_path: &PathBuf) ->
 async fn run_inputs_command(
     address: &str,
     database: &str,
-    query_path: &PathBuf,
-    TSV_path: &PathBuf,
+    query_paths: &[PathBuf],
+    tsv_paths: &[PathBuf],
 ) -> Result<()> {
-    let query = std::fs::read_to_string(query_path)
-        .with_context(|| format!("Failed to read query file: {}", query_path.display()))?;
-
-    let TSV_content = std::fs::read_to_string(TSV_path)
-        .with_context(|| format!("Failed to read TSV file: {}", TSV_path.display()))?;
-
-    // Parse TSV: each line is a row, fields separated by commas
-    let rows: Vec<QueryInputRow> = TSV_content
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            let entries: Vec<QueryInputEntry> = line.trim()
-                .split('\t')
-                .map(|field| QueryInputEntry::UnparsedValue(field.trim().to_string()))
-                .collect();
-            QueryInputRow(entries)
-        })
-        .collect();
-
-    if rows.is_empty() {
-        println!("No data found in TSV file");
-        return Ok(());
+    if query_paths.len() != tsv_paths.len() {
+        anyhow::bail!(
+            "Number of query files ({}) must match number of TSV files ({})",
+            query_paths.len(),
+            tsv_paths.len()
+        );
     }
 
-    let inputs = QueryInputs(rows);
-    println!("Loaded {} rows from TSV", inputs.0.len());
+    if query_paths.is_empty() {
+        println!("No query/TSV pairs provided");
+        return Ok(());
+    }
 
     println!("Connecting to TypeDB at {}...", address);
     let driver = TypeDBDriver::new(
@@ -224,16 +211,56 @@ async fn run_inputs_command(
         .await
         .with_context(|| format!("Failed to open transaction on database '{}'", database))?;
 
-    println!("Executing query with inputs...");
-    transaction
-        .query_with_inputs(&query, inputs)
-        .await
-        .with_context(|| "Failed to execute query with inputs")?;
+    for (i, (query_path, tsv_path)) in query_paths.iter().zip(tsv_paths.iter()).enumerate() {
+        let query = std::fs::read_to_string(query_path)
+            .with_context(|| format!("Failed to read query file: {}", query_path.display()))?;
+
+        let tsv_content = std::fs::read_to_string(tsv_path)
+            .with_context(|| format!("Failed to read TSV file: {}", tsv_path.display()))?;
+
+        // Parse TSV: each line is a row, fields separated by tabs
+        let rows: Vec<QueryInputRow> = tsv_content
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                let entries: Vec<QueryInputEntry> = line.trim()
+                    .split('\t')
+                    .map(|field| QueryInputEntry::UnparsedValue(field.trim().to_string()))
+                    .collect();
+                QueryInputRow(entries)
+            })
+            .collect();
+
+        if rows.is_empty() {
+            println!("No data found in TSV file: {}", tsv_path.display());
+            continue;
+        }
+
+        let inputs = QueryInputs(rows);
+        println!(
+            "Executing pair {}/{}: {} with {} rows...",
+            i + 1,
+            query_paths.len(),
+            query_path.display(),
+            inputs.0.len()
+        );
+
+        let outputs = transaction
+            .query_with_inputs(&query, inputs)
+            .await
+            .with_context(|| format!("Failed to execute query: {}", query_path.display()))?;
+        println!("- Returned {} rows", outputs.into_rows().count().await);
+    }
 
     transaction.commit().await?;
     let elapsed = start.elapsed();
 
-    println!("Successfully loaded data into database '{}' in {:.2?}", database, elapsed);
+    println!(
+        "Successfully loaded {} query/TSV pairs into database '{}' in {:.2?}",
+        query_paths.len(),
+        database,
+        elapsed
+    );
 
     Ok(())
 }

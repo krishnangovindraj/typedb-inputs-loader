@@ -5,7 +5,8 @@ edition = "2021"
 
 [dependencies]
 	anyhow = "1"
-	[dependencies.clap]
+futures-util = "0.3.31"
+[dependencies.clap]
 		features = ["color", "default", "derive", "error-context", "help", "std", "suggestions", "usage", "wrap_help"]
 		version = "4.5.45"
 		default-features = false
